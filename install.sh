@@ -12,9 +12,9 @@ set -eu
 fetch() {
     case "$1" in https://*) ;; *) printf '%s\n' 'pig-install: refusing a non-HTTPS URL' >&2; return 1 ;; esac
     if command -v curl >/dev/null 2>&1; then
-        curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 -o "$2" "$1"
+        curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fL --progress-bar --retry 3 -o "$2" "$1"
     else
-        wget --https-only -q -O "$2" "$1"
+        wget --https-only --progress=bar -O "$2" "$1"
     fi
 }
 

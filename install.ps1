@@ -7,7 +7,7 @@
 
 function Install-Pig {
     $ErrorActionPreference = 'Stop'
-    $ProgressPreference = 'SilentlyContinue'
+    $ProgressPreference = 'Continue'
     Set-StrictMode -Version 2.0
     $onWindows = $env:OS -eq 'Windows_NT'
     if (-not $onWindows) { throw 'On macOS/Linux use install.sh instead.' }
