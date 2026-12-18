@@ -29,9 +29,10 @@ The installers download the latest stable release, verify the archive against it
 ├── licenses/                     # Dependency licenses/notices and module versions
 ├── backups/
 │   └── <timestamp>-<unique-id>/    # Previous files, including local source edits
-└── agent/
-    ├── settings.json
-    └── extensions/
+├── agent/
+│   └── settings.json
+└── extensions/
+    └── bundled/
         └── pig_python/
             ├── pig_python[.exe]
             ├── worker.py
@@ -46,7 +47,7 @@ The installers download the latest stable release, verify the archive against it
             └── build.ps1
 ```
 
-Other settings and extension registrations are preserved. Settings must be a JSON object; malformed/unsupported settings are rejected before replacing live files. Old files are renamed into backups before publishing; failed publishing attempts roll back the replacements. Unchanged extension rollback backups are discarded only after every replacement succeeds. Modified extension backups and backups of the host/settings/installers/licenses are retained, not automatically pruned. Close running PiG sessions if Windows prevents a rename.
+Bundled extensions live outside PiG's auto-discovery root (`~/.pig/agent/extensions/`). The installer registers only their executable paths, so adjacent source files do not trigger automatic compilation. Other settings and extension registrations are preserved. Settings must be a JSON object; malformed/unsupported settings are rejected before replacing live files. Old files are renamed into backups before publishing; failed publishing attempts roll back the replacements. Unchanged extension rollback backups are discarded only after every replacement succeeds. Modified extension backups and backups of the host/settings/installers/licenses are retained, not automatically pruned. Close running PiG sessions if Windows prevents a rename.
 
 Windows adds `~/.pig/bin` to the persistent user PATH and current PowerShell PATH. macOS/Linux adds it to the detected sh/bash/zsh profile; open a new terminal afterward. If another `pig` is installed, verify PATH precedence with `Get-Command pig` (PowerShell) or `command -v pig` (shell). System-level Windows PATH entries can precede user PATH entries.
 
@@ -73,7 +74,7 @@ The installer generates `manifest.json` inside each installed bundled extension.
 
 Before updating, the installer compares the existing extension against its old manifest. Changed, missing, extra, unreadable, or non-regular files retain the old folder as a backup; a missing or invalid manifest also retains it conservatively. `manifest.json` itself and generated `.build/` directory contents are excluded from the inventory. Empty directories are not tracked. A rebuilt executable counts as modified if its bytes differ. A successful update always installs a fresh manifest, restoring normal detection if the previous manifest was deleted. Unchanged extension backups are removed after publishing, with a second check to catch edits during installation. If cleanup fails (for example a Windows executable is still locked), the installer warns rather than undoing the successful update.
 
-Other extensions remain untouched. Their updates are managed separately.
+Upgrades migrate the previous `agent/extensions/pig_python/` installation out of auto-discovery: its directory and executable registrations are replaced with the bundled executable path. The old folder is moved into the transaction's backup, retained if modified or without a valid manifest, and discarded after success if unchanged. Failure rolls back both locations and settings. Other extensions remain untouched. Their updates are managed separately.
 
 The wrapper disables upstream startup version checks. Official builds also compile out upstream self-update (`pig_strip_self_update`) so alternate upstream update paths cannot replace just the host. `pig update` is intercepted by our wrapper, not PiG's updater. Inherited upstream update URLs and self-update commands do not control our installer.
 
@@ -124,4 +125,4 @@ pig-0.1.0-linux-arm64.tar.gz
 SHA256SUMS
 ```
 
-Archives contain `bin/`, `agent/extensions/pig_python/`, `licenses/`, `install.ps1`, and `install.sh` directly, with no versioned enclosing folder. `SHA256SUMS` names each archive exactly. Both installers consume this contract. The GitHub Release stays a draft until every asset is uploaded. Prerelease tags produce prereleases, not the latest stable release. Manual workflow dispatch builds development artifacts without publishing a release.
+Archives contain `bin/`, `extensions/bundled/pig_python/`, `licenses/`, `install.ps1`, and `install.sh` directly, with no versioned enclosing folder. `SHA256SUMS` names each archive exactly. Both installers consume this contract. The GitHub Release stays a draft until every asset is uploaded. Prerelease tags produce prereleases, not the latest stable release. Manual workflow dispatch builds development artifacts without publishing a release.

@@ -15,18 +15,18 @@ rm -rf dist
 target=$(go env GOOS)
 extension=
 if [ "$target" = windows ]; then extension=.exe; fi
-mkdir -p .build dist/bin dist/agent/extensions/pig_python
+mkdir -p .build dist/bin dist/extensions/bundled/pig_python
 printf '%s\n' '[build] Compiling PiG'
 go build -tags=pig_strip_self_update -trimpath -ldflags="-s -w -buildid= -X main.version=$version" -o ".build/pig$extension" ./pig
 mv -f ".build/pig$extension" "dist/bin/pig$extension"
-cp "pig_python/pig_python$extension" dist/agent/extensions/pig_python/
-cp pig_python/*.go pig_python/worker.py pig_python/README.md pig_python/build.ps1 dist/agent/extensions/pig_python/
-cp go.mod go.sum AGENTS.md dist/agent/extensions/pig_python/
+cp "pig_python/pig_python$extension" dist/extensions/bundled/pig_python/
+cp pig_python/*.go pig_python/worker.py pig_python/README.md pig_python/build.ps1 dist/extensions/bundled/pig_python/
+cp go.mod go.sum AGENTS.md dist/extensions/bundled/pig_python/
 # The installed copy has its own module for standalone rebuilding.
-go mod edit -modfile=dist/agent/extensions/pig_python/go.mod -module=github.com/bokwoon95/pig/pig_python
-mkdir -p dist/agent/extensions/pig_python/docs
-cp pig_python/docs/*.md dist/agent/extensions/pig_python/docs/
-printf '%s\n' "$version" > dist/agent/extensions/pig_python/VERSION
+go mod edit -modfile=dist/extensions/bundled/pig_python/go.mod -module=github.com/bokwoon95/pig/pig_python
+mkdir -p dist/extensions/bundled/pig_python/docs
+cp pig_python/docs/*.md dist/extensions/bundled/pig_python/docs/
+printf '%s\n' "$version" > dist/extensions/bundled/pig_python/VERSION
 cp install.ps1 install.sh dist/
 mkdir -p dist/licenses
 go list -m all > dist/licenses/modules.txt
@@ -59,7 +59,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Cannot determine Go target OS' }
     $extension = ''
     if ($target -eq 'windows') { $extension = '.exe' }
-    $destination = 'dist/agent/extensions/pig_python'
+    $destination = 'dist/extensions/bundled/pig_python'
     if (Test-Path -LiteralPath dist) {
         if ($env:OS -ne 'Windows_NT') {
             & chmod -R u+rwX dist

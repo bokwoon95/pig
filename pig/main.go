@@ -210,7 +210,8 @@ func installDistribution(payload, root, release string) (resultErr error) {
 	if runtime.GOOS == "windows" {
 		suffix = ".exe"
 	}
-	extensionRelative := filepath.Join("agent", "extensions", "pig_python")
+	extensionRelative := filepath.Join("extensions", "bundled", "pig_python")
+	oldExtensionRelative := filepath.Join("agent", "extensions", "pig_python")
 	extensionExecutable := filepath.Join(root, extensionRelative, "pig_python"+suffix)
 	for _, relative := range []string{"bin/pig" + suffix, extensionRelative + "/pig_python" + suffix, extensionRelative + "/worker.py", extensionRelative + "/go.mod", "install.sh", "install.ps1"} {
 		info, err := os.Lstat(filepath.Join(payload, relative))
@@ -304,7 +305,17 @@ func installDistribution(payload, root, release string) (resultErr error) {
 			return fmt.Errorf("invalid extensions setting: %w", err)
 		}
 	}
-	registered := false
+	// Replace our own source-directory and executable registrations, including
+	// the old auto-discovered location. Leave unrelated extensions/patterns alone.
+	managedPaths := []string{
+		filepath.Join(root, oldExtensionRelative),
+		filepath.Join(root, oldExtensionRelative, "pig_python"),
+		filepath.Join(root, oldExtensionRelative, "pig_python.exe"),
+		filepath.Join(root, extensionRelative),
+		filepath.Join(root, extensionRelative, "pig_python"),
+		filepath.Join(root, extensionRelative, "pig_python.exe"),
+	}
+	retainedExtensions := []string{}
 	for _, extension := range extensions {
 		candidate := extension
 		if strings.HasPrefix(candidate, "~/") || strings.HasPrefix(candidate, `~\`) {
@@ -314,20 +325,31 @@ func installDistribution(payload, root, release string) (resultErr error) {
 			}
 			candidate = filepath.Join(home, candidate[2:])
 		}
+		if !filepath.IsAbs(candidate) {
+			candidate = filepath.Join(root, "agent", candidate)
+		}
 		candidate = filepath.Clean(candidate)
-		if candidate == extensionExecutable || (runtime.GOOS == "windows" && strings.EqualFold(candidate, extensionExecutable)) {
-			registered = true
+		managed := false
+		for _, path := range managedPaths {
+			if candidate == path || (runtime.GOOS == "windows" && strings.EqualFold(candidate, path)) {
+				managed = true
+				break
+			}
+		}
+		if !managed {
+			retainedExtensions = append(retainedExtensions, extension)
 		}
 	}
-	if !registered {
-		extensions = append(extensions, extensionExecutable)
-	}
-	settings["extensions"], err = json.Marshal(extensions)
+	retainedExtensions = append(retainedExtensions, extensionExecutable)
+	settings["extensions"], err = json.Marshal(retainedExtensions)
 	if err != nil {
 		return err
 	}
 	data, err = json.MarshalIndent(settings, "", "  ")
 	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Join(stage, "agent"), 0700); err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(stage, settingsRelative), append(data, '\n'), 0600); err != nil {
@@ -346,12 +368,14 @@ func installDistribution(payload, root, release string) (resultErr error) {
 		saved               bool
 		applied             bool
 		discardAfterSuccess bool
+		removeOnly          bool
 	}
 	replacements := []replacement{}
-	for _, relative := range []string{extensionRelative, "bin/pig" + suffix, "install.ps1", "install.sh", "licenses", settingsRelative} {
+	for _, relative := range []string{extensionRelative, oldExtensionRelative, "bin/pig" + suffix, "install.ps1", "install.sh", "licenses", settingsRelative} {
 		replacements = append(replacements, replacement{
 			relative:            relative,
-			discardAfterSuccess: relative == extensionRelative && extensionUnmodified(filepath.Join(root, relative), "pig_python"),
+			discardAfterSuccess: (relative == extensionRelative || relative == oldExtensionRelative) && extensionUnmodified(filepath.Join(root, relative), "pig_python"),
+			removeOnly:          relative == oldExtensionRelative,
 		})
 	}
 	// Keep even unchanged backups until every replacement has published, so a
@@ -374,8 +398,10 @@ func installDistribution(payload, root, release string) (resultErr error) {
 	for index := range replacements {
 		relative := replacements[index].relative
 		target := filepath.Join(root, relative)
-		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
-			return err
+		if !replacements[index].removeOnly {
+			if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+				return err
+			}
 		}
 		info, err := os.Lstat(target)
 		if err == nil {
@@ -392,6 +418,9 @@ func installDistribution(payload, root, release string) (resultErr error) {
 			replacements[index].saved = true
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
+		}
+		if replacements[index].removeOnly {
+			continue
 		}
 		if err := os.Rename(filepath.Join(stage, relative), target); err != nil {
 			return err
