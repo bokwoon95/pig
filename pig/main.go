@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	_ "github.com/Pi-in-Go/PiG/ai/all"
 	"github.com/Pi-in-Go/PiG/coding/cli"
 	_ "github.com/Pi-in-Go/PiG/coding/extension/host/lispcell"
+	"golang.org/x/mod/semver"
 )
 
 var version = "dev"
@@ -45,9 +47,48 @@ func main() {
 		os.Exit(1)
 	}
 	if len(args) > 0 && args[0] == "update" {
-		if len(args) != 1 {
-			fmt.Fprintln(os.Stderr, "usage: pig update (updates the complete distribution)")
+		force := len(args) == 2 && args[1] == "--force"
+		if len(args) != 1 && !force {
+			fmt.Fprintln(os.Stderr, "usage: pig update [--force] (updates the complete distribution)")
 			os.Exit(1)
+		}
+		targetVersion := strings.TrimPrefix(os.Getenv("PIG_VERSION"), "v")
+		if !force {
+			if targetVersion == "" {
+				// Use the same latest-release redirect as our installers, without
+				// downloading an archive or using GitHub's rate-limited API.
+				client := http.Client{
+					Timeout: 15 * time.Second,
+					CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+						return http.ErrUseLastResponse
+					},
+				}
+				response, err := client.Get("https://github.com/bokwoon95/pig/releases/latest")
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "pig update: could not check latest release:", err)
+					os.Exit(1)
+				}
+				_ = response.Body.Close()
+				location, err := response.Location()
+				if err != nil || response.StatusCode < 300 || response.StatusCode >= 400 {
+					fmt.Fprintln(os.Stderr, "pig update: latest release did not name a release tag")
+					os.Exit(1)
+				}
+				_, tag, found := strings.Cut(location.Path, "/releases/tag/")
+				if !found {
+					fmt.Fprintln(os.Stderr, "pig update: no published release found")
+					os.Exit(1)
+				}
+				targetVersion = strings.TrimPrefix(tag, "v")
+			}
+			if !semver.IsValid("v" + targetVersion) {
+				fmt.Fprintln(os.Stderr, "pig update: invalid release version:", targetVersion)
+				os.Exit(1)
+			}
+			if semver.IsValid("v"+version) && semver.Compare("v"+targetVersion, "v"+version) <= 0 {
+				fmt.Printf("pig %s is up to date.\n", version)
+				return
+			}
 		}
 		executable, err := os.Executable()
 		if err != nil {
@@ -74,11 +115,15 @@ func main() {
 		command.Env = []string{}
 		for _, entry := range os.Environ() {
 			name, _, _ := strings.Cut(entry, "=")
-			if !strings.EqualFold(name, "PIG_HOME") {
+			if !strings.EqualFold(name, "PIG_HOME") && !strings.EqualFold(name, "PIG_VERSION") {
 				command.Env = append(command.Env, entry)
 			}
 		}
 		command.Env = append(command.Env, "PIG_HOME="+root)
+		if targetVersion != "" {
+			// Install exactly the release we checked, even if latest changes meanwhile.
+			command.Env = append(command.Env, "PIG_VERSION="+targetVersion)
+		}
 		command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
 		if err := command.Run(); err != nil {
 			fmt.Fprintln(os.Stderr, "pig update:", err)

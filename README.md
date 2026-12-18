@@ -68,7 +68,9 @@ Checksums detect corrupt/mismatched downloads; they are not independent signatur
 pig update
 ```
 
-Runs the bundled installer to replace **both** executables, docs and extension source. Running the original installation command again does the same. Local extension changes are backed up, not automatically merged. Close/restart existing PiG sessions after an update.
+Checks the latest stable release (or `PIG_VERSION` when set) against the installed distribution version. If it is not newer, prints `up to date` and exits without downloading archives, changing files, or creating backups. A failed release check exits with an error rather than reinstalling blindly. When newer, runs the bundled installer to replace **both** executables, docs and extension source, pinning it to the release just checked.
+
+`pig update --force` bypasses the version check and reinstalls using the bundled installer. This also permits an intentional downgrade when `PIG_VERSION` names an older release. Running the original installation command directly continues to reinstall unconditionally. Local extension changes are backed up, not automatically merged. Close/restart existing PiG sessions after an update.
 
 The installer generates `manifest.json` inside each installed bundled extension. It records `schema_version` (currently 1), extension `name`, installed distribution `version`, and a `files` map of slash-separated relative paths to SHA-256 hashes. This is installer bookkeeping, not a PiG loading/configuration manifest.
 
