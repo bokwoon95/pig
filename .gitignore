@@ -1,0 +1,5 @@
+/.build/
+/dist/
+/pig_python/.build/
+/pig_python/pig_python
+/pig_python/pig_python.exe
