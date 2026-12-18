@@ -1,12 +1,19 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	_ "github.com/Pi-in-Go/PiG/ai/all"
 	"github.com/Pi-in-Go/PiG/coding/cli"
@@ -98,4 +105,313 @@ func main() {
 		}
 	}
 	cli.Main(args, nil)
+}
+
+type extensionManifest struct {
+	SchemaVersion int               `json:"schema_version"`
+	Name          string            `json:"name"`
+	Version       string            `json:"version"`
+	Files         map[string]string `json:"files"`
+}
+
+// Extension paths are slash-separated in the manifest on every platform.
+// Generated build artifacts and the inventory itself are not shipped-file inputs.
+func extensionFiles(directory string) (map[string]string, error) {
+	files := map[string]string{}
+	err := filepath.WalkDir(directory, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		relative, err := filepath.Rel(directory, path)
+		if err != nil {
+			return err
+		}
+		relative = filepath.ToSlash(relative)
+		if relative == ".build" && entry.IsDir() {
+			return filepath.SkipDir
+		}
+		if relative == "manifest.json" || entry.IsDir() {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("not a regular extension file: %s", path)
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		digest := sha256.New()
+		_, hashErr := io.Copy(digest, file)
+		closeErr := file.Close()
+		if err := errors.Join(hashErr, closeErr); err != nil {
+			return err
+		}
+		files[relative] = hex.EncodeToString(digest.Sum(nil))
+		return nil
+	})
+	return files, err
+}
+
+// Any missing/unreadable/invalid inventory or unexpected filesystem entry keeps
+// the old extension. This is installer bookkeeping, not a security boundary.
+func extensionUnmodified(directory, name string) bool {
+	manifestPath := filepath.Join(directory, "manifest.json")
+	info, err := os.Lstat(manifestPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return false
+	}
+	var manifest extensionManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return false
+	}
+	if manifest.SchemaVersion != 1 || manifest.Name != name || manifest.Version == "" || len(manifest.Files) == 0 {
+		return false
+	}
+	for path, digest := range manifest.Files {
+		if !fs.ValidPath(path) || strings.Contains(path, `\`) || path == "." || path == "manifest.json" || path == ".build" || strings.HasPrefix(path, ".build/") {
+			return false
+		}
+		decoded, err := hex.DecodeString(digest)
+		if err != nil || len(decoded) != sha256.Size {
+			return false
+		}
+	}
+	files, err := extensionFiles(directory)
+	if err != nil || len(files) != len(manifest.Files) {
+		return false
+	}
+	for path, digest := range files {
+		if !strings.EqualFold(digest, manifest.Files[path]) {
+			return false
+		}
+	}
+	return true
+}
+
+// Installation runs in the downloaded host, so the shell installers need no
+// Python, jq, Go toolchain, or platform-specific JSON editing code.
+func installDistribution(payload, root, release string) (resultErr error) {
+	if version != release {
+		return fmt.Errorf("payload version %q does not match requested release %q", version, release)
+	}
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	suffix := ""
+	if runtime.GOOS == "windows" {
+		suffix = ".exe"
+	}
+	extensionRelative := filepath.Join("agent", "extensions", "pig_python")
+	extensionExecutable := filepath.Join(root, extensionRelative, "pig_python"+suffix)
+	for _, relative := range []string{"bin/pig" + suffix, extensionRelative + "/pig_python" + suffix, extensionRelative + "/worker.py", extensionRelative + "/go.mod", "install.sh", "install.ps1"} {
+		info, err := os.Lstat(filepath.Join(payload, relative))
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("not a regular payload file: %s", relative)
+		}
+	}
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return err
+	}
+	lock := filepath.Join(root, ".distribution-install.lock")
+	if err := os.Mkdir(lock, 0700); err != nil {
+		return fmt.Errorf("cannot acquire install lock %s (another installer may be running; remove a stale lock only after checking): %w", lock, err)
+	}
+	defer os.Remove(lock)
+	stage, err := os.MkdirTemp(root, ".prepared-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	// Reject links/special files, and finish all copying before changing the live installation.
+	err = filepath.WalkDir(payload, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		relative, err := filepath.Rel(payload, path)
+		if err != nil {
+			return err
+		}
+		destination := filepath.Join(stage, relative)
+		if entry.IsDir() {
+			return os.MkdirAll(destination, 0700)
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("links and special files are not allowed in release payloads: %s", relative)
+		}
+		source, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer source.Close()
+		target, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+		if err != nil {
+			return err
+		}
+		_, copyErr := io.Copy(target, source)
+		closeErr := target.Close()
+		return errors.Join(copyErr, closeErr)
+	})
+	if err != nil {
+		return err
+	}
+	files, err := extensionFiles(filepath.Join(stage, extensionRelative))
+	if err != nil {
+		return err
+	}
+	manifest := extensionManifest{
+		SchemaVersion: 1,
+		Name:          "pig_python",
+		Version:       release,
+		Files:         files,
+	}
+	manifestData, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(stage, extensionRelative, "manifest.json"), append(manifestData, '\n'), 0600); err != nil {
+		return err
+	}
+	settingsRelative := filepath.Join("agent", "settings.json")
+	settingsPath := filepath.Join(root, settingsRelative)
+	settings := map[string]json.RawMessage{}
+	data, err := os.ReadFile(settingsPath)
+	if err == nil {
+		if err := json.Unmarshal(data, &settings); err != nil || settings == nil {
+			return fmt.Errorf("cannot read existing settings as a JSON object; refusing to overwrite %s", settingsPath)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	var extensions []string
+	if raw, exists := settings["extensions"]; exists {
+		if err := json.Unmarshal(raw, &extensions); err != nil {
+			return fmt.Errorf("invalid extensions setting: %w", err)
+		}
+	}
+	registered := false
+	for _, extension := range extensions {
+		candidate := extension
+		if strings.HasPrefix(candidate, "~/") || strings.HasPrefix(candidate, `~\`) {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+			candidate = filepath.Join(home, candidate[2:])
+		}
+		candidate = filepath.Clean(candidate)
+		if candidate == extensionExecutable || (runtime.GOOS == "windows" && strings.EqualFold(candidate, extensionExecutable)) {
+			registered = true
+		}
+	}
+	if !registered {
+		extensions = append(extensions, extensionExecutable)
+	}
+	settings["extensions"], err = json.Marshal(extensions)
+	if err != nil {
+		return err
+	}
+	data, err = json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(stage, settingsRelative), append(data, '\n'), 0600); err != nil {
+		return err
+	}
+	backups := filepath.Join(root, "backups")
+	if err := os.MkdirAll(backups, 0700); err != nil {
+		return err
+	}
+	backup, err := os.MkdirTemp(backups, time.Now().UTC().Format("20060102T150405Z")+"-")
+	if err != nil {
+		return err
+	}
+	type replacement struct {
+		relative            string
+		saved               bool
+		applied             bool
+		discardAfterSuccess bool
+	}
+	replacements := []replacement{}
+	for _, relative := range []string{extensionRelative, "bin/pig" + suffix, "install.ps1", "install.sh", "licenses", settingsRelative} {
+		replacements = append(replacements, replacement{
+			relative:            relative,
+			discardAfterSuccess: relative == extensionRelative && extensionUnmodified(filepath.Join(root, relative), "pig_python"),
+		})
+	}
+	// Keep even unchanged backups until every replacement has published, so a
+	// later failure can still roll back the complete installation.
+	defer func() {
+		if resultErr == nil {
+			return
+		}
+		for index := len(replacements) - 1; index >= 0; index-- {
+			replacement := replacements[index]
+			target := filepath.Join(root, replacement.relative)
+			if replacement.applied {
+				resultErr = errors.Join(resultErr, os.RemoveAll(target))
+			}
+			if replacement.saved {
+				resultErr = errors.Join(resultErr, os.Rename(filepath.Join(backup, replacement.relative), target))
+			}
+		}
+	}()
+	for index := range replacements {
+		relative := replacements[index].relative
+		target := filepath.Join(root, relative)
+		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+			return err
+		}
+		info, err := os.Lstat(target)
+		if err == nil {
+			if info.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("refusing to replace symlink %s", target)
+			}
+			saved := filepath.Join(backup, relative)
+			if err := os.MkdirAll(filepath.Dir(saved), 0700); err != nil {
+				return err
+			}
+			if err := os.Rename(target, saved); err != nil {
+				return fmt.Errorf("backing up %s (close running PiG sessions if needed): %w", target, err)
+			}
+			replacements[index].saved = true
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err := os.Rename(filepath.Join(stage, relative), target); err != nil {
+			return err
+		}
+		replacements[index].applied = true
+	}
+	// Publishing has committed. Cleanup must not return an error and trigger a
+	// rollback after a previous installation's files have already been deleted.
+	for _, replacement := range replacements {
+		if replacement.saved && replacement.discardAfterSuccess {
+			saved := filepath.Join(backup, replacement.relative)
+			// Recheck the renamed folder: edits made while publishing must also survive.
+			if !extensionUnmodified(saved, filepath.Base(replacement.relative)) {
+				continue
+			}
+			if err := os.RemoveAll(saved); err != nil {
+				fmt.Fprintln(os.Stderr, "pig-install: installed successfully, but could not fully remove an unchanged extension backup:", err)
+			}
+		}
+	}
+	fmt.Printf("Installed distribution %s under %s\nPrevious files (excluding unchanged extensions) retained in %s\n", release, root, backup)
+	return nil
 }
