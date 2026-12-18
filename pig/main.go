@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -417,9 +418,13 @@ func installDistribution(payload, root, release string) (resultErr error) {
 	}
 	replacements := []replacement{}
 	for _, relative := range []string{extensionRelative, oldExtensionRelative, "bin/pig" + suffix, "install.ps1", "install.sh", "licenses", settingsRelative} {
+		discardAfterSuccess := true
+		if relative == extensionRelative || relative == oldExtensionRelative {
+			discardAfterSuccess = extensionUnmodified(filepath.Join(root, relative), "pig_python")
+		}
 		replacements = append(replacements, replacement{
 			relative:            relative,
-			discardAfterSuccess: (relative == extensionRelative || relative == oldExtensionRelative) && extensionUnmodified(filepath.Join(root, relative), "pig_python"),
+			discardAfterSuccess: discardAfterSuccess,
 			removeOnly:          relative == oldExtensionRelative,
 		})
 	}
@@ -477,15 +482,66 @@ func installDistribution(payload, root, release string) (resultErr error) {
 	for _, replacement := range replacements {
 		if replacement.saved && replacement.discardAfterSuccess {
 			saved := filepath.Join(backup, replacement.relative)
-			// Recheck the renamed folder: edits made while publishing must also survive.
-			if !extensionUnmodified(saved, filepath.Base(replacement.relative)) {
-				continue
+			// Recheck after publishing so edits made during the transaction also
+			// survive. Settings are disposable only when the saved and live bytes match.
+			if replacement.relative == settingsRelative {
+				previousSettings, previousErr := os.ReadFile(saved)
+				installedSettings, installedErr := os.ReadFile(settingsPath)
+				if previousErr != nil || installedErr != nil {
+					fmt.Fprintln(os.Stderr, "pig-install: could not compare settings; retaining their backup:", errors.Join(previousErr, installedErr))
+					continue
+				}
+				if !bytes.Equal(previousSettings, installedSettings) {
+					continue
+				}
+			}
+			if replacement.relative == extensionRelative || replacement.relative == oldExtensionRelative {
+				if !extensionUnmodified(saved, filepath.Base(replacement.relative)) {
+					continue
+				}
 			}
 			if err := os.RemoveAll(saved); err != nil {
-				fmt.Fprintln(os.Stderr, "pig-install: installed successfully, but could not fully remove an unchanged extension backup:", err)
+				fmt.Fprintln(os.Stderr, "pig-install: installed successfully, but could not fully remove a temporary rollback backup:", err)
 			}
 		}
 	}
-	fmt.Printf("Installed distribution %s under %s\nPrevious files (excluding unchanged extensions) retained in %s\n", release, root, backup)
+	// Remove empty ancestor directories without touching retained settings or
+	// modified extensions. A fresh install should leave no empty backup tree.
+	directories := []string{}
+	err = filepath.WalkDir(backup, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			if path == filepath.Join(backup, extensionRelative) || path == filepath.Join(backup, oldExtensionRelative) {
+				return filepath.SkipDir
+			}
+			directories = append(directories, path)
+		}
+		return nil
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "pig-install: could not inspect remaining backup directories:", err)
+	}
+	for index := len(directories) - 1; index >= 0; index-- {
+		directory := directories[index]
+		entries, err := os.ReadDir(directory)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "pig-install: could not inspect backup directory:", err)
+			continue
+		}
+		if len(entries) == 0 {
+			if err := os.Remove(directory); err != nil {
+				fmt.Fprintln(os.Stderr, "pig-install: could not remove empty backup directory:", err)
+			}
+		}
+	}
+	fmt.Printf("Installed distribution %s under %s\n", release, root)
+	_, err = os.Lstat(backup)
+	if err == nil {
+		fmt.Printf("Previous settings and modified extensions (or pending cleanup) retained in %s\n", backup)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintln(os.Stderr, "pig-install: could not inspect backup after cleanup:", err)
+	}
 	return nil
 }
