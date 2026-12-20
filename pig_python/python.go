@@ -28,6 +28,14 @@ type execution struct {
 	done                                            chan struct{}
 	notify                                          bool
 }
+
+// Pending callbacks retain their execution, not just its ID: a later execute may
+// replace session.exec before agent_end delivers an earlier completion.
+type pythonCompletion struct {
+	session   *session
+	execution *execution
+}
+
 type session struct {
 	mu                     sync.Mutex
 	id, owner, dir, python string
@@ -433,20 +441,43 @@ func (m *manager) sessionAction(ctx sdk.Context, s *session, a map[string]any) (
 				return
 			case <-x.done:
 			}
-			s.mu.Lock()
-			send := x.notify && !s.stopping
-			x.notify = false
-			state := x.state
-			s.mu.Unlock()
-			if send {
-				m.notifyDetails(ctx, s.owner, "sessionID="+s.id+" executionID="+x.id+" "+state+". Use read for unread output/error details.", map[string]any{"sessionID": s.id, "executionID": x.id, "state": state})
+			pythonCompletion := pythonCompletion{session: s, execution: x}
+			m.mu.Lock()
+			if m.closed || m.sessions[s.id] != s {
+				m.mu.Unlock()
+				return
 			}
+			// Queue the callback locally, not the message in the host. A read
+			// can still suppress it until agent_end checks x.notify below.
+			if m.agentBusy[s.owner] {
+				m.pendingPython[s.owner] = append(m.pendingPython[s.owner], pythonCompletion)
+				m.mu.Unlock()
+				return
+			}
+			m.mu.Unlock()
+			m.deliverPythonCompletion(ctx, pythonCompletion)
 		}()
 	} else if x.state != "running" {
 		x.notify = false
 	}
 	return jsonText(result), nil
 }
+func (m *manager) deliverPythonCompletion(ctx sdk.Context, pythonCompletion pythonCompletion) {
+	s := pythonCompletion.session
+	x := pythonCompletion.execution
+	s.mu.Lock()
+	if !x.notify || s.stopping {
+		s.mu.Unlock()
+		return
+	}
+	// Claim delivery exactly once, under the same lock as terminal reads.
+	// Once submitted to the host, a message cannot be retracted.
+	x.notify = false
+	state := x.state
+	s.mu.Unlock()
+	m.notifyDetails(ctx, s.owner, "sessionID="+s.id+" executionID="+x.id+" "+state+". Use read for unread output/error details.", map[string]any{"sessionID": s.id, "executionID": x.id, "state": state})
+}
+
 func hasMore(path string, offset int64) bool {
 	st, e := os.Stat(path)
 	return e == nil && st.Size() > offset
