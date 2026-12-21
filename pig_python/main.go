@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -380,6 +381,28 @@ func (m *manager) checkUpdate(ctx sdk.Context, life context.Context, owner strin
 	if release.Draft || release.Prerelease || !semver.IsValid(release.TagName) || semver.Compare(release.TagName, "v"+version) <= 0 {
 		return
 	}
+	message := fmt.Sprintf("pig %s is available (installed: v%s). Run: pig update", release.TagName, version)
+	// Resolve the published tag, not target_commitish (which may name a moving
+	// branch). Commit details are optional and share the release check's deadline.
+	request, err = http.NewRequestWithContext(requestLife, http.MethodGet, "https://api.github.com/repos/bokwoon95/pig/commits/"+url.PathEscape(release.TagName), nil)
+	if err == nil {
+		request.Header.Set("Accept", "application/vnd.github+json")
+		request.Header.Set("User-Agent", "bokwoon95-pig/"+version)
+		commitResponse, err := client.Do(request)
+		if err == nil {
+			defer commitResponse.Body.Close()
+			var commitDetails struct {
+				Commit struct {
+					Message string `json:"message"`
+				} `json:"commit"`
+			}
+			if commitResponse.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(commitResponse.Body, 1024*1024)).Decode(&commitDetails) == nil {
+				if commitDetails.Commit.Message != "" {
+					message += "\n" + commitDetails.Commit.Message
+				}
+			}
+		}
+	}
 	if life.Err() != nil {
 		return
 	}
@@ -387,7 +410,7 @@ func (m *manager) checkUpdate(ctx sdk.Context, life context.Context, owner strin
 	if err != nil || current != owner {
 		return
 	}
-	ctx.Notify(fmt.Sprintf("pig %s is available (installed: v%s). Run: pig update", release.TagName, version), "info")
+	ctx.Notify(message, "info")
 }
 
 func main() {
