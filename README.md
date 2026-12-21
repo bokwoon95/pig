@@ -68,7 +68,7 @@ Checksums detect corrupt/mismatched downloads; they are not independent signatur
 pig update
 ```
 
-Checks the latest stable release (or `PIG_VERSION` when set) against the installed distribution version. If it is not newer, prints `up to date` and exits without downloading archives, changing files, or creating backups. A failed release check exits with an error rather than reinstalling blindly. When newer, runs the bundled installer to replace **both** executables, docs and extension source, pinning it to the release just checked.
+Checks the latest stable release (or `PIG_VERSION` when set) against the installed distribution version. If it is not newer, prints `up to date` and exits without downloading archives, changing files, or creating backups. A failed release check exits with an error rather than reinstalling blindly. When newer, runs the bundled installer to replace **both** executables, docs and extension source, pinning it to the release just checked. On Windows, the updater uses PowerShell 7 (`pwsh.exe`) when found on PATH, otherwise Windows PowerShell (`powershell.exe`). It clears `PSModulePath` only in the installer process so the selected PowerShell builds module paths for its own version.
 
 `pig update --force` bypasses the version check and reinstalls using the bundled installer. This also permits an intentional downgrade when `PIG_VERSION` names an older release. Running the original installation command directly continues to reinstall unconditionally. Local extension changes are backed up, not automatically merged. Close/restart existing PiG sessions after an update.
 

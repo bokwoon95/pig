@@ -106,7 +106,15 @@ func main() {
 		command := exec.Command("sh", script)
 		if runtime.GOOS == "windows" {
 			script = filepath.Join(root, "install.ps1")
-			command = exec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script)
+			powerShell, err := exec.LookPath("pwsh.exe")
+			if err != nil {
+				powerShell, err = exec.LookPath("powershell.exe")
+			}
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "pig update: PowerShell was not found. Install PowerShell or rerun the distribution's installation command.")
+				os.Exit(1)
+			}
+			command = exec.Command(powerShell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script)
 		}
 		if _, err := os.Stat(script); err != nil {
 			fmt.Fprintln(os.Stderr, "No bundled installer found; rerun the distribution's installation command.")
@@ -116,6 +124,11 @@ func main() {
 		command.Env = []string{}
 		for _, entry := range os.Environ() {
 			name, _, _ := strings.Cut(entry, "=")
+			// PowerShell must rebuild module paths for its own version rather than
+			// inherit incompatible modules from the shell that launched pig.
+			if runtime.GOOS == "windows" && strings.EqualFold(name, "PSModulePath") {
+				continue
+			}
 			if !strings.EqualFold(name, "PIG_HOME") && !strings.EqualFold(name, "PIG_VERSION") {
 				command.Env = append(command.Env, entry)
 			}
