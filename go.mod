@@ -6,6 +6,7 @@ require (
 	github.com/Pi-in-Go/PiG v0.9.5
 	github.com/Pi-in-Go/PiG/extensions/sdk v0.9.5
 	golang.org/x/mod v0.42.0
+	golang.org/x/term v0.48.0
 )
 
 require (
@@ -33,6 +34,5 @@ require (
 	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.37.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/term v0.48.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 )

@@ -21,6 +21,7 @@ import (
 	"github.com/Pi-in-Go/PiG/coding/cli"
 	_ "github.com/Pi-in-Go/PiG/coding/extension/host/lispcell"
 	"golang.org/x/mod/semver"
+	"golang.org/x/term"
 )
 
 var version = "dev"
@@ -64,7 +65,35 @@ func main() {
 						return http.ErrUseLastResponse
 					},
 				}
+				interactive := term.IsTerminal(int(os.Stderr.Fd()))
+				stopCounter, counterDone := make(chan struct{}), make(chan struct{})
+				if interactive {
+					fmt.Fprint(os.Stderr, "Checking for updates… 0s")
+					started := time.Now()
+					go func() {
+						defer close(counterDone)
+						ticker := time.NewTicker(time.Second)
+						defer ticker.Stop()
+						for {
+							select {
+							case <-stopCounter:
+								return
+							case <-ticker.C:
+								fmt.Fprintf(os.Stderr, "\rChecking for updates… %ds", int(time.Since(started)/time.Second))
+							}
+						}
+					}()
+				} else {
+					fmt.Fprintln(os.Stderr, "Checking for updates…")
+					close(counterDone)
+				}
 				response, err := client.Get("https://github.com/bokwoon95/pig/releases/latest")
+				close(stopCounter)
+				// Drain the counter before errors or installer output can use the terminal.
+				<-counterDone
+				if interactive {
+					fmt.Fprintln(os.Stderr)
+				}
 				if err != nil {
 					fmt.Fprintln(os.Stderr, "pig update: could not check latest release:", err)
 					os.Exit(1)
