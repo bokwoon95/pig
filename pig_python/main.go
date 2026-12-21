@@ -382,25 +382,42 @@ func (m *manager) checkUpdate(ctx sdk.Context, life context.Context, owner strin
 		return
 	}
 	message := fmt.Sprintf("pig %s is available (installed: v%s). Run: pig update", release.TagName, version)
-	// Resolve the published tag, not target_commitish (which may name a moving
-	// branch). Commit details are optional and share the release check's deadline.
-	request, err = http.NewRequestWithContext(requestLife, http.MethodGet, "https://api.github.com/repos/bokwoon95/pig/commits/"+url.PathEscape(release.TagName), nil)
-	if err == nil {
+	// A tag reference points to a tag object only for annotated tags. Lightweight
+	// tags have no release message; never substitute the pointed-to commit's text.
+	// Both optional lookups share the release check's deadline.
+	tagURL := "https://api.github.com/repos/bokwoon95/pig/git/ref/tags/" + url.PathEscape(release.TagName)
+	for tagLookup := 0; tagLookup < 2; tagLookup++ {
+		request, err = http.NewRequestWithContext(requestLife, http.MethodGet, tagURL, nil)
+		if err != nil {
+			break
+		}
 		request.Header.Set("Accept", "application/vnd.github+json")
 		request.Header.Set("User-Agent", "bokwoon95-pig/"+version)
-		commitResponse, err := client.Do(request)
-		if err == nil {
-			defer commitResponse.Body.Close()
-			var commitDetails struct {
-				Commit struct {
-					Message string `json:"message"`
-				} `json:"commit"`
+		tagResponse, err := client.Do(request)
+		if err != nil {
+			break
+		}
+		var tagDetails struct {
+			Object struct {
+				Type string `json:"type"`
+				SHA  string `json:"sha"`
+			} `json:"object"`
+			Message string `json:"message"`
+		}
+		decodeErr := json.NewDecoder(io.LimitReader(tagResponse.Body, 1024*1024)).Decode(&tagDetails)
+		tagResponse.Body.Close()
+		if tagResponse.StatusCode != http.StatusOK || decodeErr != nil {
+			break
+		}
+		if tagLookup == 0 {
+			if tagDetails.Object.Type != "tag" || tagDetails.Object.SHA == "" {
+				break
 			}
-			if commitResponse.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(commitResponse.Body, 1024*1024)).Decode(&commitDetails) == nil {
-				if commitDetails.Commit.Message != "" {
-					message += "\n" + commitDetails.Commit.Message
-				}
-			}
+			tagURL = "https://api.github.com/repos/bokwoon95/pig/git/tags/" + url.PathEscape(tagDetails.Object.SHA)
+			continue
+		}
+		if strings.TrimSpace(tagDetails.Message) != "" {
+			message += "\n" + tagDetails.Message
 		}
 	}
 	if life.Err() != nil {
