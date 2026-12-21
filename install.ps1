@@ -58,7 +58,7 @@ function Install-Pig {
     $work = Join-Path $root ('.download-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $work | Out-Null
     try {
-        Write-Host "pig-install: downloading $archive"
+        Write-Host "pig-install: Downloading $archive"
         $sums = Join-Path $work 'SHA256SUMS'
         $zip = Join-Path $work $archive
         Invoke-WebRequest -UseBasicParsing -Uri "$releaseUrl/SHA256SUMS" -OutFile $sums
@@ -101,9 +101,7 @@ function Install-Pig {
             [Environment]::SetEnvironmentVariable('PIG_INSTALL_PATH_NOTIFY', $null, 'User')
         }
         $env:PATH = "$bin;$env:PATH"
-        Write-Host "pig-install: installed v$version. Run pig."
-        Write-Host 'pig-install: close/restart running PiG sessions after an update. Run pig update for future releases.'
-        Write-Host 'pig-install: if another pig is installed system-wide, check Get-Command pig in a new terminal for PATH precedence.'
+        Write-Host "Installed pig v$version."
     } finally {
         Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -112,7 +110,7 @@ function Install-Pig {
 try {
     Install-Pig
 } catch {
-    [Console]::Error.WriteLine("pig-install: error: $($_.Exception.Message)")
+    [Console]::Error.WriteLine("pig-install: Error: $($_.Exception.Message)")
     $global:LASTEXITCODE = 1
     if ($PSCommandPath) { exit 1 }
 }

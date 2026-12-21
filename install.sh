@@ -10,7 +10,7 @@
 set -eu
 
 fetch() {
-    case "$1" in https://*) ;; *) printf '%s\n' 'pig-install: refusing a non-HTTPS URL' >&2; return 1 ;; esac
+    case "$1" in https://*) ;; *) printf '%s\n' 'pig-install: Refusing a non-HTTPS URL' >&2; return 1 ;; esac
     if command -v curl >/dev/null 2>&1; then
         curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fL --progress-bar --retry 3 -o "$2" "$1"
     else
@@ -20,18 +20,18 @@ fetch() {
 
 main() {
     for command in uname tar mktemp awk grep; do
-        command -v "$command" >/dev/null 2>&1 || { printf 'pig-install: %s is required\n' "$command" >&2; exit 1; }
+        command -v "$command" >/dev/null 2>&1 || { printf 'pig-install: Required command not found: %s\n' "$command" >&2; exit 1; }
     done
     if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
-        printf '%s\n' 'pig-install: curl or wget is required' >&2
+        printf '%s\n' 'pig-install: Requires curl or wget' >&2
         exit 1
     fi
-    case "$(uname -s)" in Darwin) os=darwin ;; Linux) os=linux ;; *) printf '%s\n' 'pig-install: supported platforms are macOS and Linux' >&2; exit 1 ;; esac
+    case "$(uname -s)" in Darwin) os=darwin ;; Linux) os=linux ;; *) printf '%s\n' 'pig-install: Supported platforms are macOS and Linux' >&2; exit 1 ;; esac
     if [ "$(uname -o 2>/dev/null || true)" = Android ]; then
         printf '%s\n' 'pig-install: Android requires a separate build; Linux archives are not compatible' >&2
         exit 1
     fi
-    case "$(uname -m)" in x86_64|amd64) arch=amd64 ;; arm64|aarch64) arch=arm64 ;; *) printf '%s\n' 'pig-install: unsupported CPU architecture' >&2; exit 1 ;; esac
+    case "$(uname -m)" in x86_64|amd64) arch=amd64 ;; arm64|aarch64) arch=arm64 ;; *) printf '%s\n' 'pig-install: Unsupported CPU architecture' >&2; exit 1 ;; esac
     if [ "$os" = darwin ] && [ "$arch" = amd64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || true)" = 1 ]; then arch=arm64; fi
     root=${PIG_HOME:-"${HOME:?HOME is not set}/.pig"}
     case "$root" in /*) ;; *) printf '%s\n' 'pig-install: PIG_HOME must be an absolute path' >&2; exit 1 ;; esac
@@ -52,36 +52,36 @@ main() {
     fi
     version=${version#v}
     if ! printf '%s\n' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'; then
-        printf '%s\n' 'pig-install: no valid release found; publish a vX.Y.Z release or set PIG_VERSION' >&2
+        printf '%s\n' 'pig-install: No valid release found; publish a vX.Y.Z release or set PIG_VERSION' >&2
         exit 1
     fi
     archive="pig-$version-$os-$arch.tar.gz"
     base=${PIG_DOWNLOAD_BASE:-https://github.com/bokwoon95/pig/releases/download}
-    printf 'pig-install: downloading %s\n' "$archive"
+    printf 'pig-install: Downloading %s\n' "$archive"
     fetch "${base%/}/v$version/SHA256SUMS" "$work/SHA256SUMS"
     fetch "${base%/}/v$version/$archive" "$work/$archive"
     expected=$(awk -v name="$archive" '$2 == name && NF == 2 {count++; digest=tolower($1)} END {if (count == 1 && digest ~ /^[0-9a-f]+$/ && length(digest) == 64) print digest}' "$work/SHA256SUMS")
-    [ -n "$expected" ] || { printf '%s\n' 'pig-install: missing or ambiguous checksum' >&2; exit 1; }
+    [ -n "$expected" ] || { printf '%s\n' 'pig-install: Missing or ambiguous checksum' >&2; exit 1; }
     if command -v sha256sum >/dev/null 2>&1; then
         actual=$(sha256sum "$work/$archive" | awk '{print tolower($1)}')
     elif command -v shasum >/dev/null 2>&1; then
         actual=$(shasum -a 256 "$work/$archive" | awk '{print tolower($1)}')
     else
-        printf '%s\n' 'pig-install: sha256sum or shasum is required' >&2
+        printf '%s\n' 'pig-install: Requires sha256sum or shasum' >&2
         exit 1
     fi
-    [ "$actual" = "$expected" ] || { printf '%s\n' 'pig-install: checksum mismatch; nothing installed' >&2; exit 1; }
+    [ "$actual" = "$expected" ] || { printf '%s\n' 'pig-install: Checksum mismatch; nothing installed' >&2; exit 1; }
     # Reject traversal before extraction. The release publisher is trusted, but
     # malformed archive paths must never write outside this staging directory.
     tar -tzf "$work/$archive" > "$work/members"
     if ! awk '/^\// {exit 1} /(^|\/)\.\.(\/|$)/ {exit 1}' "$work/members"; then
-        printf '%s\n' 'pig-install: unsafe archive paths' >&2
+        printf '%s\n' 'pig-install: Unsafe archive paths' >&2
         exit 1
     fi
     mkdir "$work/payload"
     tar -xzf "$work/$archive" -C "$work/payload"
     binary="$work/payload/bin/pig"
-    [ -f "$binary" ] && [ ! -L "$binary" ] || { printf '%s\n' 'pig-install: missing host executable' >&2; exit 1; }
+    [ -f "$binary" ] && [ ! -L "$binary" ] || { printf '%s\n' 'pig-install: Missing host executable' >&2; exit 1; }
     chmod 0755 "$binary"
     # The downloaded executable validates/publishes the whole bundle, merges
     # settings, and backs up the old installation with rollback on failure.
@@ -94,7 +94,7 @@ main() {
             */zsh) profiles="$HOME/.zshrc" ;;
             */bash) profiles="$HOME/.bashrc" ;;
             */sh|*/dash) profiles="$HOME/.profile" ;;
-            *) profiles=; printf 'pig-install: add %s/bin to your shell PATH\n' "$root" ;;
+            *) profiles=; printf 'pig-install: Add %s/bin to your shell PATH\n' "$root" ;;
         esac
         if [ -n "$profiles" ]; then
             if ! grep -Fqx "$path_line" "$profiles" 2>/dev/null; then printf '\n%s\n' "$path_line" >> "$profiles"; fi
@@ -103,8 +103,7 @@ main() {
             fi
         fi
     fi
-    printf 'pig-install: installed v%s. Open a new terminal and run pig.\n' "$version"
-    printf '%s\n' 'pig-install: close/restart running PiG sessions after an update. Run pig update for future releases.'
+    printf 'Installed pig v%s.\n' "$version"
 }
 
 main "$@"

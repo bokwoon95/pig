@@ -256,8 +256,7 @@ func installDistribution(payload, root, release string) (resultErr error) {
 	if runtime.GOOS == "windows" {
 		suffix = ".exe"
 	}
-	extensionRelative := filepath.Join("extensions", "bundled", "pig_python")
-	oldExtensionRelative := filepath.Join("agent", "extensions", "pig_python")
+	extensionRelative := filepath.Join("agent", "extensions", "bundled", "pig_python")
 	extensionExecutable := filepath.Join(root, extensionRelative, "pig_python"+suffix)
 	for _, relative := range []string{"bin/pig" + suffix, extensionRelative + "/pig_python" + suffix, extensionRelative + "/worker.py", extensionRelative + "/go.mod", "install.sh", "install.ps1"} {
 		info, err := os.Lstat(filepath.Join(payload, relative))
@@ -351,19 +350,14 @@ func installDistribution(payload, root, release string) (resultErr error) {
 			return fmt.Errorf("invalid extensions setting: %w", err)
 		}
 	}
-	// Replace our own source-directory and executable registrations, including
-	// the old auto-discovered location. Leave unrelated extensions/patterns alone.
-	managedPaths := []string{
-		filepath.Join(root, oldExtensionRelative),
-		filepath.Join(root, oldExtensionRelative, "pig_python"),
-		filepath.Join(root, oldExtensionRelative, "pig_python.exe"),
-		filepath.Join(root, extensionRelative),
-		filepath.Join(root, extensionRelative, "pig_python"),
-		filepath.Join(root, extensionRelative, "pig_python.exe"),
-	}
-	retainedExtensions := []string{}
+	// Preserve every entry, including explicit exclusions. Only append a bundled
+	// executable when its exact path is neither registered nor disabled.
+	extensionListed := false
 	for _, extension := range extensions {
 		candidate := extension
+		if strings.HasPrefix(candidate, "-") || strings.HasPrefix(candidate, "+") {
+			candidate = candidate[1:]
+		}
 		if strings.HasPrefix(candidate, "~/") || strings.HasPrefix(candidate, `~\`) {
 			home, err := os.UserHomeDir()
 			if err != nil {
@@ -375,19 +369,15 @@ func installDistribution(payload, root, release string) (resultErr error) {
 			candidate = filepath.Join(root, "agent", candidate)
 		}
 		candidate = filepath.Clean(candidate)
-		managed := false
-		for _, path := range managedPaths {
-			if candidate == path || (runtime.GOOS == "windows" && strings.EqualFold(candidate, path)) {
-				managed = true
-				break
-			}
-		}
-		if !managed {
-			retainedExtensions = append(retainedExtensions, extension)
+		if candidate == extensionExecutable || (runtime.GOOS == "windows" && strings.EqualFold(candidate, extensionExecutable)) {
+			extensionListed = true
+			break
 		}
 	}
-	retainedExtensions = append(retainedExtensions, extensionExecutable)
-	settings["extensions"], err = json.Marshal(retainedExtensions)
+	if !extensionListed {
+		extensions = append(extensions, extensionExecutable)
+	}
+	settings["extensions"], err = json.Marshal(extensions)
 	if err != nil {
 		return err
 	}
@@ -414,18 +404,16 @@ func installDistribution(payload, root, release string) (resultErr error) {
 		saved               bool
 		applied             bool
 		discardAfterSuccess bool
-		removeOnly          bool
 	}
 	replacements := []replacement{}
-	for _, relative := range []string{extensionRelative, oldExtensionRelative, "bin/pig" + suffix, "install.ps1", "install.sh", "licenses", settingsRelative} {
+	for _, relative := range []string{extensionRelative, "bin/pig" + suffix, "install.ps1", "install.sh", "licenses", settingsRelative} {
 		discardAfterSuccess := true
-		if relative == extensionRelative || relative == oldExtensionRelative {
+		if relative == extensionRelative {
 			discardAfterSuccess = extensionUnmodified(filepath.Join(root, relative), "pig_python")
 		}
 		replacements = append(replacements, replacement{
 			relative:            relative,
 			discardAfterSuccess: discardAfterSuccess,
-			removeOnly:          relative == oldExtensionRelative,
 		})
 	}
 	// Keep even unchanged backups until every replacement has published, so a
@@ -448,10 +436,8 @@ func installDistribution(payload, root, release string) (resultErr error) {
 	for index := range replacements {
 		relative := replacements[index].relative
 		target := filepath.Join(root, relative)
-		if !replacements[index].removeOnly {
-			if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
-				return err
-			}
+		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+			return err
 		}
 		info, err := os.Lstat(target)
 		if err == nil {
@@ -469,9 +455,6 @@ func installDistribution(payload, root, release string) (resultErr error) {
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if replacements[index].removeOnly {
-			continue
-		}
 		if err := os.Rename(filepath.Join(stage, relative), target); err != nil {
 			return err
 		}
@@ -488,20 +471,20 @@ func installDistribution(payload, root, release string) (resultErr error) {
 				previousSettings, previousErr := os.ReadFile(saved)
 				installedSettings, installedErr := os.ReadFile(settingsPath)
 				if previousErr != nil || installedErr != nil {
-					fmt.Fprintln(os.Stderr, "pig-install: could not compare settings; retaining their backup:", errors.Join(previousErr, installedErr))
+					fmt.Fprintln(os.Stderr, "pig-install: Could not compare settings; retaining their backup:", errors.Join(previousErr, installedErr))
 					continue
 				}
 				if !bytes.Equal(previousSettings, installedSettings) {
 					continue
 				}
 			}
-			if replacement.relative == extensionRelative || replacement.relative == oldExtensionRelative {
+			if replacement.relative == extensionRelative {
 				if !extensionUnmodified(saved, filepath.Base(replacement.relative)) {
 					continue
 				}
 			}
 			if err := os.RemoveAll(saved); err != nil {
-				fmt.Fprintln(os.Stderr, "pig-install: installed successfully, but could not fully remove a temporary rollback backup:", err)
+				fmt.Fprintln(os.Stderr, "pig-install: Installed successfully, but could not fully remove a temporary rollback backup:", err)
 			}
 		}
 	}
@@ -513,7 +496,7 @@ func installDistribution(payload, root, release string) (resultErr error) {
 			return walkErr
 		}
 		if entry.IsDir() {
-			if path == filepath.Join(backup, extensionRelative) || path == filepath.Join(backup, oldExtensionRelative) {
+			if path == filepath.Join(backup, extensionRelative) {
 				return filepath.SkipDir
 			}
 			directories = append(directories, path)
@@ -521,27 +504,26 @@ func installDistribution(payload, root, release string) (resultErr error) {
 		return nil
 	})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "pig-install: could not inspect remaining backup directories:", err)
+		fmt.Fprintln(os.Stderr, "pig-install: Could not inspect remaining backup directories:", err)
 	}
 	for index := len(directories) - 1; index >= 0; index-- {
 		directory := directories[index]
 		entries, err := os.ReadDir(directory)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "pig-install: could not inspect backup directory:", err)
+			fmt.Fprintln(os.Stderr, "pig-install: Could not inspect backup directory:", err)
 			continue
 		}
 		if len(entries) == 0 {
 			if err := os.Remove(directory); err != nil {
-				fmt.Fprintln(os.Stderr, "pig-install: could not remove empty backup directory:", err)
+				fmt.Fprintln(os.Stderr, "pig-install: Could not remove empty backup directory:", err)
 			}
 		}
 	}
-	fmt.Printf("Installed distribution %s under %s\n", release, root)
 	_, err = os.Lstat(backup)
 	if err == nil {
 		fmt.Printf("Previous settings and modified extensions (or pending cleanup) retained in %s\n", backup)
 	} else if !errors.Is(err, os.ErrNotExist) {
-		fmt.Fprintln(os.Stderr, "pig-install: could not inspect backup after cleanup:", err)
+		fmt.Fprintln(os.Stderr, "pig-install: Could not inspect backup after cleanup:", err)
 	}
 	return nil
 }
