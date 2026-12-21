@@ -39,10 +39,17 @@ manager = WindowSizedPlaywright(
     binary_path=str(binary), profile_dir=profile,
     seed=int(seed_file.read_text(encoding='utf-8')),
     headless=False, humanize=True,
+    extra_prefs={
+        "browser.startup.page": 0,
+        "browser.sessionstore.resume_from_crash": False,
+    },
 )
 context = manager.__enter__()
 page = context.pages[0] if context.pages else context.new_page()
+print(page.evaluate('location.href'))  # confirm an accessible tab before reporting success
 ```
+
+**Opening a window:** Do the launch, `context.new_page()` fallback, and page verification in the same `execute` call. A connected context may initially have zero pages and no visible window; `new_page()` creates an accessible blank tab/window. Do not claim success based only on a connected browser process. The startup preferences above prevent automatic session restoration while keeping the same persistent profile and seed. They do not delete saved session backups or prevent a user from manually choosing **Restore Previous Session**; manually restored tabs may not appear in `context.pages`. Do not delete or rename session-backup files to suppress that menu item. Before launching, check that no other browser process is using this profile; never launch it concurrently. If an existing managed session is alive, inspect its contexts and tabs instead of relaunching.
 
 For visible, manually resizable persistent windows, use the subclass above rather than the wrapper's fixed generated viewport. Verified with invisible-playwright 0.64.1 / invisible_core 74.88.0 on Windows: `page.viewport_size` was `None`; resizing the native window to widths 1000 and 1200 produced page/client widths 984 and 1184 respectively, and the localhost portal had no horizontal overflow. The override uses a private wrapper method: recheck the installed source when versions change. This only adjusts context geometry, not UI/DPI scaling or the engine's fingerprinted screen/outer-window values; do not use those reported values as native window measurements. An initial native resize may be needed before the page reflects the actual window size. Do not call `page.set_viewport_size()` afterward, as that restores a fixed viewport.
 
