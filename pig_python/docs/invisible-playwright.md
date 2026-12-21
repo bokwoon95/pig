@@ -27,7 +27,15 @@ if not seed_file.exists():
 binary = Path(existing_binary)  # discovered/verified, not a guessed version path
 if not binary.is_file():
     raise FileNotFoundError(binary)
-manager = InvisiblePlaywright(
+class WindowSizedPlaywright(InvisiblePlaywright):
+    def _persistent_context_kwargs(self):
+        options = super()._persistent_context_kwargs()
+        options.pop("viewport", None)
+        options.pop("screen", None)
+        options["no_viewport"] = True
+        return options
+
+manager = WindowSizedPlaywright(
     binary_path=str(binary), profile_dir=profile,
     seed=int(seed_file.read_text(encoding='utf-8')),
     headless=False, humanize=True,
@@ -35,6 +43,8 @@ manager = InvisiblePlaywright(
 context = manager.__enter__()
 page = context.pages[0] if context.pages else context.new_page()
 ```
+
+For visible, manually resizable persistent windows, use the subclass above rather than the wrapper's fixed generated viewport. Verified with invisible-playwright 0.64.1 / invisible_core 74.88.0 on Windows: `page.viewport_size` was `None`; resizing the native window to widths 1000 and 1200 produced page/client widths 984 and 1184 respectively, and the localhost portal had no horizontal overflow. The override uses a private wrapper method: recheck the installed source when versions change. This only adjusts context geometry, not UI/DPI scaling or the engine's fingerprinted screen/outer-window values; do not use those reported values as native window measurements. An initial native resize may be needed before the page reflects the actual window size. Do not call `page.set_viewport_size()` afterward, as that restores a fixed viewport.
 
 `profile_dir` is the actual API, not Camoucat's `persistent_context`/`user_data_dir`; `binary_path`, not `executable_path`. Do not pass unsupported Camoucat options such as `canvas_noise`. `humanize=True` handles pointer motion; still use `pig_type(locator,text)` for paced typing. Save screenshots/downloads explicitly under the current session paths; save downloads before closing. Cleanup later: `manager.__exit__(None, None, None)` before stopping Python.
 
