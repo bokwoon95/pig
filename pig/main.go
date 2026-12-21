@@ -475,7 +475,11 @@ func installDistribution(payload, root, release string) (resultErr error) {
 	}
 	// Publishing has committed. Cleanup must not return an error and trigger a
 	// rollback after a previous installation's files have already been deleted.
+	retainedChanges := false
 	for _, replacement := range replacements {
+		if replacement.saved && !replacement.discardAfterSuccess {
+			retainedChanges = true
+		}
 		if replacement.saved && replacement.discardAfterSuccess {
 			saved := filepath.Join(backup, replacement.relative)
 			// Recheck after publishing so edits made during the transaction also
@@ -484,19 +488,27 @@ func installDistribution(payload, root, release string) (resultErr error) {
 				previousSettings, previousErr := os.ReadFile(saved)
 				installedSettings, installedErr := os.ReadFile(settingsPath)
 				if previousErr != nil || installedErr != nil {
+					retainedChanges = true
 					fmt.Fprintln(os.Stderr, "pig-install: Could not compare settings; retaining their backup:", errors.Join(previousErr, installedErr))
 					continue
 				}
 				if !bytes.Equal(previousSettings, installedSettings) {
+					retainedChanges = true
 					continue
 				}
 			}
 			if replacement.relative == extensionRelative {
 				if !extensionUnmodified(saved, filepath.Base(replacement.relative)) {
+					retainedChanges = true
 					continue
 				}
 			}
 			if err := os.RemoveAll(saved); err != nil {
+				// Running Windows executables can remain locked after a successful
+				// replacement. Keeping that disposable backup needs no user action.
+				if errors.Is(err, fs.ErrPermission) {
+					continue
+				}
 				fmt.Fprintln(os.Stderr, "pig-install: Installed successfully, but could not fully remove a temporary rollback backup:", err)
 			}
 		}
@@ -534,7 +546,9 @@ func installDistribution(payload, root, release string) (resultErr error) {
 	}
 	_, err = os.Lstat(backup)
 	if err == nil {
-		fmt.Printf("Previous settings and modified extensions (or pending cleanup) retained in %s\n", backup)
+		if retainedChanges {
+			fmt.Printf("Previous settings and modified extensions retained in %s\n", backup)
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		fmt.Fprintln(os.Stderr, "pig-install: Could not inspect backup after cleanup:", err)
 	}
