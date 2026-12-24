@@ -23,7 +23,7 @@ Design summary from discussion. The configuration-only UI is implemented; enforc
 - [ ] Combine built-in runtime permissions, the conversation's working directory, global folder permissions, and conversation-only folder permissions.
 - [x] Store the conversation's selected working folder rather than tracking a tool's `cd`. Actual enforcement remains pending.
 - [x] Store folder permissions as Read / Write (`read` / `write` in JSON); Write includes Read. Map execution access to backend permissions during enforcement.
-- [x] Store independent global `allowedFolders`, `deniedFolders`, and `libraryFolders` in `<agent directory>/sandbox.json`. Schema v2 preserves v1 grants as ordinary allows, without guessing which originated in detection.
+- [x] Store independent global `allowedFolders`, `deniedFolders`, and `libraryFolders` in `<agent directory>/sandbox.json`. Schema version 1 only; no migration or compatibility conversion.
 - [x] Resolve configured permissions: session over global; most-specific path within an allowlist; Global Denied over Global Allowed; enabled library folders capped at Read. Unrestricted mode bypasses these configured rules.
 - [x] Leave startup roots to stock PiG; use SDK ConfigHome for updates. No executable-location/installer-presence inference or startup PIG_HOME mutation. Accidental repo-local data directories were already absent during implementation; no migration/deletion performed.
 - [x] Store conversation settings in `<transcript basename>.sandbox.json` next to the actual transcript, respecting custom session directories. Use cross-process locks and atomic file replacement; never put policy in conversational messages.
@@ -64,7 +64,8 @@ Design summary from discussion. The configuration-only UI is implemented; enforc
 
 Do not invent general-purpose workspace IDs or conversation workspaces. Current `pig_python` already creates its own interpreter-session IDs and artifact directories.
 
-- [ ] Consolidate extension runtime roots beneath `%LOCALAPPDATA%\pig\`, with extension-owned subdirectories. Proposed minimal layout:
+- [x] Move pig_python's default runtime beneath `%LOCALAPPDATA%\pig\pig_python` (matching OS base on other platforms). No migration or deletion of the old runtime; first use provisions a fresh environment. Tool descriptions derive the new root automatically.
+- [ ] Consolidate remaining extension runtime roots beneath `%LOCALAPPDATA%\pig\`, with extension-owned subdirectories. Proposed minimal layout:
 
 ```text
 %LOCALAPPDATA%\pig\
@@ -100,7 +101,7 @@ Do not invent general-purpose workspace IDs or conversation workspaces. Current 
 - [ ] Inventory dependencies outside these roots: uv-managed base Python, package caches, installed Chrome, and optional browser assets. Existing `.venv` alone does not contain every dependency.
 - [ ] Redirect the Windows shell runner's temporary scripts into allowed temp storage; preserve optional `outputFile` semantics subject to sandbox permissions.
 - [ ] Update runtime paths, tool descriptions, and relevant recipes/docs with any actual migration. Preserve existing environments and profiles; do not silently overwrite them.
-- [ ] Determine migration behaviour for existing `%LOCALAPPDATA%\pig_python` and `%LOCALAPPDATA%\pig_sharepoint` data.
+- [ ] Decide migration behaviour for existing `%LOCALAPPDATA%\pig_sharepoint` data. pig_python deliberately starts fresh at the new root and leaves the old data untouched.
 - [ ] Keep layout minimal; no generic `runtimes/`, `private/`, or `workspaces/` hierarchy without a concrete implementation need.
 
 ## Writable runtime code and unrestricted mode — decided

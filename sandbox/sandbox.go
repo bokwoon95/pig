@@ -215,7 +215,7 @@ func New() extension.ExtensionFactory {
 }
 
 func readPolicy(path string, session bool) (policy, bool, error) {
-	current := policy{Version: 2, AllowedFolders: []folderGrant{}}
+	current := policy{Version: 1, AllowedFolders: []folderGrant{}}
 	if session {
 		enabled := true
 		current.NetworkEnabled = &enabled
@@ -250,12 +250,9 @@ func readPolicy(path string, session bool) (policy, bool, error) {
 	if err = decoder.Decode(&extra); err != io.EOF {
 		return current, false, fmt.Errorf("unexpected trailing data in %s", path)
 	}
-	if saved.Version != 1 && saved.Version != 2 {
+	if saved.Version != 1 {
 		return current, false, fmt.Errorf("unsupported sandbox settings version in %s", path)
 	}
-	// Version 1 library approvals were ordinary grants. Preserve them as-is;
-	// their origin cannot safely be inferred from a path or its current contents.
-	saved.Version = 2
 	if session {
 		if len(saved.DeniedFolders) > 0 || len(saved.LibraryFolders) > 0 {
 			return current, false, fmt.Errorf("global lists found in conversation policy %s", path)

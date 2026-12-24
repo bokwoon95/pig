@@ -74,7 +74,7 @@ func defaultRoot() (string, error) {
 	if e != nil {
 		return "", e
 	}
-	return filepath.Join(base, "pig_python"), nil
+	return filepath.Join(base, "pig", "pig_python"), nil
 }
 func (m *manager) python() string {
 	if runtime.GOOS == "windows" {

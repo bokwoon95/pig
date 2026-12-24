@@ -62,6 +62,10 @@ func detectLibraries(ctx context.Context) ([]libraryFolder, error) {
 		return nil, err
 	}
 	cache, err := os.UserCacheDir()
+	// Match pig_python's runtime base when excluding implicit PiG access.
+	if runtime.GOOS == "darwin" {
+		cache, err = os.UserConfigDir()
+	}
 	if err != nil {
 		return nil, err
 	}
