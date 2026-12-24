@@ -19,7 +19,10 @@ import (
 
 	_ "github.com/Pi-in-Go/PiG/ai/all"
 	"github.com/Pi-in-Go/PiG/coding/cli"
+	"github.com/Pi-in-Go/PiG/coding/extension"
 	_ "github.com/Pi-in-Go/PiG/coding/extension/host/lispcell"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
+	"github.com/bokwoon95/pig/sandbox"
 	"golang.org/x/mod/semver"
 	"golang.org/x/term"
 )
@@ -28,6 +31,17 @@ var version = "dev"
 
 func main() {
 	args := os.Args[1:]
+	if (len(args) == 1 || len(args) == 2) && args[0] == "--sandbox-folder-picker" {
+		initial := ""
+		if len(args) == 2 {
+			initial = args[1]
+		}
+		if err := sandbox.RunFolderPicker(initial); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(args) > 0 && args[0] == "--distribution-install" {
 		if len(args) != 4 {
 			fmt.Fprintln(os.Stderr, "usage: pig --distribution-install <payload> <installation-root> <version>")
@@ -120,17 +134,13 @@ func main() {
 				return
 			}
 		}
-		executable, err := os.Executable()
+		// Use the SDK's stock config-root resolver; executable location never
+		// selects configuration or the installation targeted by an update.
+		root, err := (sdk.Context{}).ConfigHome()
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			fmt.Fprintln(os.Stderr, "pig update:", err)
 			os.Exit(1)
 		}
-		executable, err = filepath.EvalSymlinks(executable)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		root := filepath.Dir(filepath.Dir(executable))
 		script := filepath.Join(root, "install.sh")
 		command := exec.Command("sh", script)
 		if runtime.GOOS == "windows" {
@@ -149,7 +159,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "No bundled installer found; rerun the distribution's installation command.")
 			os.Exit(1)
 		}
-		// The installer updates the bundle owning this executable, not an inherited root.
+		// Pass the resolved root to the installer without changing this process's environment.
 		command.Env = []string{}
 		for _, entry := range os.Environ() {
 			name, _, _ := strings.Cut(entry, "=")
@@ -180,19 +190,9 @@ func main() {
 	}
 	_ = os.Setenv("PI_SKIP_VERSION_CHECK", "1")
 	_ = os.Setenv("PIG_DISTRIBUTION_VERSION", version)
-	if os.Getenv("PIG_HOME") == "" {
-		executable, err := os.Executable()
-		if err == nil {
-			executable, err = filepath.EvalSymlinks(executable)
-		}
-		if err == nil {
-			root := filepath.Dir(filepath.Dir(executable))
-			if _, err := os.Stat(filepath.Join(root, "install.sh")); err == nil {
-				_ = os.Setenv("PIG_HOME", root)
-			}
-		}
-	}
-	cli.Main(args, nil)
+	cli.Main(args, &cli.MainOptions{ExtensionFactories: []extension.InlineExtension{
+		extension.NamedInlineExtension{Name: "sandbox", Hidden: true, Factory: sandbox.New()},
+	}})
 }
 
 type extensionManifest struct {

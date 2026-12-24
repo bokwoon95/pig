@@ -1,6 +1,6 @@
 # pig
 
-Upstream [PiG](https://github.com/Pi-in-Go/PiG) and `pig_python`, built and shipped as one distribution. No upstream fork: `pig/main.go` delegates to PiG's public CLI entrypoint, while owning installation and updates.
+Upstream [PiG](https://github.com/Pi-in-Go/PiG) and `pig_python`, built and shipped as one distribution. No upstream fork: `pig/main.go` delegates to PiG's public CLI entrypoint, while owning installation, updates, and a compiled-in sandbox configuration UI.
 
 ## Install
 
@@ -62,6 +62,51 @@ Installer environment variables:
 
 Checksums detect corrupt/mismatched downloads; they are not independent signatures. Installation trusts this GitHub repository and HTTPS. Windows PowerShell 5.1 or newer is supported; shell installation requires curl/wget, tar, and sha256sum/shasum. Platforms: Windows, macOS, Linux; amd64 and arm64. No Android release is provided. macOS requires the OS version supported by the pinned Go toolchain (currently macOS 13+).
 
+## Sandbox settings
+
+The configuration UI and persistence are implemented; containment implementation is tracked in `TODO.md`.
+
+New conversations record sandbox mode by default. `pig --no-sandbox` creates a conversation marked unrestricted; `/sandbox` is absent in that conversation. The flag is registered through PiG's extension API, not a custom argument scanner. Saved conversations keep their recorded mode when resumed or switched to; launching a saved sandboxed conversation with `--no-sandbox` reports a conflict instead of rewriting it. There is no mode toggle, additional status row, or persistent warning. Forks inherit their source conversation's settings.
+
+`/sandbox` has six actions, separated by blank lines:
+
+```text
+Network: Enabled
+Globally Allowed Folders (N)
+Globally Denied Folders (N)
+Session Allowed Folders (N)
+Programming language libraries (N)
+Close
+```
+
+Counts are saved folder counts, not temporary checkbox selections. Network is conversation-scoped, Enabled by default; saved choices are preserved. The working folder has implicit Write access and is not listed. Built-in PiG runtime/resource access has no editor.
+
+The three ordinary folder lists are independent:
+
+- Allowlists offer **Add / Edit / Select all / Clear selection / Cancel**. Edit offers **Remove / Change to read / Change to write**. Write includes reading, creating, modifying and deleting files.
+- The global denylist offers **Add / Remove / Select all / Clear selection / Cancel**.
+- Checkboxes select targets for bulk edits; checking alone does not enable or disable permissions. Confirmed operations apply immediately. Cancel exits without undoing completed operations.
+- Add uses the native Windows folder picker or manual paths, with the list/scope already fixed. Other platforms and RPC clients use manual paths.
+
+Opening **Programming language libraries (N)** detects installed library/source folders afresh with a cancellable animated spinner. Saved selections are restored; newly discovered folders start unchecked. The menu offers **Save / Select all / Clear selection / Cancel**, with a blank separator after the last checkbox. There is no manual Add/Remove: checking/unchecking and Save changes the saved membership. Cancel discards those unsaved changes. Missing saved paths stay listed until explicitly unchecked, so detection cannot silently revoke them. This list is independent of ordinary grants—even a folder covered by an ordinary allowlist can appear here.
+
+Enter and Space both toggle a checkbox and advance, skipping separators; Enter activates buttons. Right opens a full wrapped path view; Up/Down scroll, and Left/Escape returns.
+
+Configured folder precedence is session over global, with the most-specific matching path winning within each allowlist. Global Denied beats Global Allowed. Session Read therefore overrides Global Write, and a session grant can override a global deny. An enabled library folder is capped at Read even when an overlapping allowlist grants Write; unrestricted mode bypasses those restrictions.
+
+Library discovery checks available Go, Python, JavaScript/npm/pnpm, Rust, PowerShell, Java/Maven/Gradle, .NET, C/C++/vcpkg/Conan/SDK, Ruby, PHP/Composer, R, Julia, Dart/Flutter, and common Haskell package locations. It uses configured environment paths, existing directories and bounded queries to installed tools; it does not install packages or recursively search the disk. Tool queries run outside the project directory. Missing installations and failed queries are skipped silently. Only existing folders are newly suggested; PiG runtime folders are excluded. Checkbox toggles advance to the next row instead of resetting to the first. Discovery is best-effort, not an inventory of every interpreter/version manager. Package caches and reference packs do not necessarily contain original source code. Custom paths can be granted through an ordinary allowlist.
+
+Settings are separate from transcript messages:
+
+```text
+<agent directory>/sandbox.json               Independent global allowed/denied/library lists
+<transcript basename>.sandbox.json           Mode, working folder, network, conversation grants
+```
+
+The wrapper leaves startup configuration resolution to stock PiG: normally `PIG_CODING_AGENT_DIR`, then `PIG_HOME/agent`, then `XDG_CONFIG_HOME/pig/agent`, otherwise `~/.pig/agent`. `--agent-dir` is also supported, as is stock Pi-sharing mode. Executable location and nearby installer scripts never select a config root. Each conversation sidecar is next to its actual transcript, including custom session directories. Writes are locked across processes and published atomically. Invalid/unsupported files are reported rather than silently replaced. Schema version 2 stores `allowedFolders`, `deniedFolders`, and `libraryFolders` independently. Version 1 grants remain ordinary allowed grants on upgrade; historical library approvals cannot safely be identified and reclassified by guessing. `--no-session` keeps conversation settings in memory; explicitly approved global changes still persist.
+
+Code lives in `sandbox/`: `sandbox.go` owns registration, UI and policy persistence; `libraries.go` owns on-demand discovery/review; `picker_windows.go` and `picker.go` provide the platform picker implementations. The native Windows picker uses a short-lived invocation of the same executable so cancellation can terminate its modal COM dialog. It only returns a path; granting access is a separate UI confirmation. No separate sandbox executable or installation setting is required.
+
 ## Updates
 
 ```sh
@@ -69,6 +114,8 @@ pig update
 ```
 
 Checks the latest stable release (or `PIG_VERSION` when set) against the installed distribution version. Before the network check, immediately shows `Checking for updates… 0s` with an elapsed-seconds counter on an interactive terminal; redirected output gets one plain status line. If it is not newer, prints `up to date` and exits without downloading archives, changing files, or creating backups. A failed release check exits with an error rather than reinstalling blindly. When newer, runs the bundled installer to replace **both** executables, docs and extension source, pinning it to the release just checked. On Windows, the updater uses PowerShell 7 (`pwsh.exe`) when found on PATH, otherwise Windows PowerShell (`powershell.exe`). It clears `PSModulePath` only in the installer process so the selected PowerShell builds module paths for its own version.
+
+The updater locates its installer and install target using the SDK's stock `ConfigHome` resolver: `PIG_HOME`, else `XDG_CONFIG_HOME/pig`, else `~/.pig`. It does not infer a root from the executable, `install.sh`, or the agent directory. For a custom installation, keep `PIG_HOME` explicitly set when running PiG. The resolved root is passed only to the installer subprocess, not installed into the parent environment.
 
 `pig update --force` bypasses the version check and reinstalls using the bundled installer. This also permits an intentional downgrade when `PIG_VERSION` names an older release. Running the original installation command directly continues to reinstall unconditionally. Local extension changes are backed up, not automatically merged. Close/restart existing PiG sessions after an update.
 
