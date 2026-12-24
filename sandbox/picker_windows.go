@@ -19,10 +19,10 @@ import (
 
 const pickerAvailable = true
 
-func pickFolder(ctx context.Context, initial string) (string, error) {
+func pickFolders(ctx context.Context, initial string) ([]string, error) {
 	executable, err := os.Executable()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	// A separate STA process owns the modal dialog. Cancellation/reload kills
 	// that process instead of leaving an uninterruptible COM call in PiG.
@@ -32,25 +32,25 @@ func pickFolder(ctx context.Context, initial string) (string, error) {
 	command.Stderr = &diagnostic
 	output, err := command.Output()
 	if ctx.Err() != nil {
-		return "", ctx.Err()
+		return nil, ctx.Err()
 	}
 	if err != nil {
-		return "", fmt.Errorf("Windows folder picker: %w: %s", err, diagnostic.String())
+		return nil, fmt.Errorf("Windows folder picker: %w: %s", err, diagnostic.String())
 	}
 	var result struct {
-		Path string `json:"path"`
+		Paths []string `json:"paths"`
 	}
 	if err = json.Unmarshal(output, &result); err != nil {
-		return "", err
+		return nil, err
 	}
-	if result.Path == "" {
-		return "", context.Canceled
+	if len(result.Paths) == 0 {
+		return nil, context.Canceled
 	}
-	return result.Path, nil
+	return result.Paths, nil
 }
 
 // RunFolderPicker is a private executable entry point, not a policy operation:
-// selecting a folder only returns its path; the UI separately confirms a grant.
+// it returns selected paths; the calling editor applies the chosen access.
 func RunFolderPicker(initial string) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -83,12 +83,12 @@ func RunFolderPicker(initial string) error {
 	if int32(result) < 0 {
 		return fmt.Errorf("GetOptions: HRESULT 0x%08x", uint32(result))
 	}
-	options |= 0x20 | 0x40 | 0x800 | 0x2000000 // PICKFOLDERS | FORCEFILESYSTEM | PATHMUSTEXIST | DONTADDTORECENT
+	options |= 0x20 | 0x40 | 0x200 | 0x800 | 0x2000000 // PICKFOLDERS | FORCEFILESYSTEM | ALLOWMULTISELECT | PATHMUSTEXIST | DONTADDTORECENT
 	result, _, _ = syscall.SyscallN(dialog.vtable[9], self, uintptr(options))
 	if int32(result) < 0 {
 		return fmt.Errorf("SetOptions: HRESULT 0x%08x", uint32(result))
 	}
-	title, _ := windows.UTF16PtrFromString("Choose a folder for PiG")
+	title, _ := windows.UTF16PtrFromString("Choose folders for PiG")
 	result, _, _ = syscall.SyscallN(dialog.vtable[17], self, uintptr(unsafe.Pointer(title)))
 	if int32(result) < 0 {
 		return fmt.Errorf("SetTitle: HRESULT 0x%08x", uint32(result))
@@ -116,28 +116,55 @@ func RunFolderPicker(initial string) error {
 	owner, _, _ := windows.NewLazySystemDLL("user32.dll").NewProc("GetForegroundWindow").Call()
 	result, _, _ = syscall.SyscallN(dialog.vtable[3], self, owner)
 	if uint32(result) == 0x800704c7 {
-		return json.NewEncoder(os.Stdout).Encode(map[string]string{"path": ""})
+		return json.NewEncoder(os.Stdout).Encode(map[string][]string{"paths": {}})
 	}
 	if int32(result) < 0 {
 		return fmt.Errorf("Show folder dialog: HRESULT 0x%08x", uint32(result))
 	}
-	var item *comObject
-	result, _, _ = syscall.SyscallN(dialog.vtable[20], self, uintptr(unsafe.Pointer(&item)))
+	var items *comObject
+	result, _, _ = syscall.SyscallN(dialog.vtable[27], self, uintptr(unsafe.Pointer(&items))) // IFileOpenDialog::GetResults
 	if int32(result) < 0 {
-		return fmt.Errorf("GetResult: HRESULT 0x%08x", uint32(result))
+		return fmt.Errorf("GetResults: HRESULT 0x%08x", uint32(result))
 	}
-	if item == nil {
-		return errors.New("Windows returned no selected folder")
+	if items == nil {
+		return errors.New("Windows returned no selected folders")
 	}
-	defer syscall.SyscallN(item.vtable[2], uintptr(unsafe.Pointer(item)))
-	var path *uint16
-	result, _, _ = syscall.SyscallN(item.vtable[5], uintptr(unsafe.Pointer(item)), 0x80058000, uintptr(unsafe.Pointer(&path))) // SIGDN_FILESYSPATH
+	itemsSelf := uintptr(unsafe.Pointer(items))
+	defer syscall.SyscallN(items.vtable[2], itemsSelf)
+	var count uint32
+	result, _, _ = syscall.SyscallN(items.vtable[7], itemsSelf, uintptr(unsafe.Pointer(&count))) // IShellItemArray::GetCount
 	if int32(result) < 0 {
-		return fmt.Errorf("GetDisplayName: HRESULT 0x%08x", uint32(result))
+		return fmt.Errorf("GetCount: HRESULT 0x%08x", uint32(result))
 	}
-	if path == nil {
-		return errors.New("Windows returned no filesystem path")
+	if count == 0 {
+		return errors.New("Windows returned no selected folders")
 	}
-	defer free.Call(uintptr(unsafe.Pointer(path)))
-	return json.NewEncoder(os.Stdout).Encode(map[string]string{"path": windows.UTF16PtrToString(path)})
+	paths := make([]string, 0, count)
+	for index := uint32(0); index < count; index++ {
+		var item *comObject
+		result, _, _ = syscall.SyscallN(items.vtable[8], itemsSelf, uintptr(index), uintptr(unsafe.Pointer(&item))) // GetItemAt
+		if int32(result) < 0 {
+			return fmt.Errorf("GetItemAt: HRESULT 0x%08x", uint32(result))
+		}
+		if item == nil {
+			return errors.New("Windows returned no selected folder")
+		}
+		itemSelf := uintptr(unsafe.Pointer(item))
+		var path *uint16
+		result, _, _ = syscall.SyscallN(item.vtable[5], itemSelf, 0x80058000, uintptr(unsafe.Pointer(&path))) // SIGDN_FILESYSPATH
+		if int32(result) >= 0 && path != nil {
+			paths = append(paths, windows.UTF16PtrToString(path))
+		}
+		if path != nil {
+			free.Call(uintptr(unsafe.Pointer(path)))
+		}
+		syscall.SyscallN(item.vtable[2], itemSelf)
+		if int32(result) < 0 {
+			return fmt.Errorf("GetDisplayName: HRESULT 0x%08x", uint32(result))
+		}
+		if path == nil {
+			return errors.New("Windows returned no filesystem path")
+		}
+	}
+	return json.NewEncoder(os.Stdout).Encode(map[string][]string{"paths": paths})
 }

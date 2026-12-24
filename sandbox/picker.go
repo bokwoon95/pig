@@ -9,8 +9,8 @@ import (
 
 const pickerAvailable = false
 
-func pickFolder(context.Context, string) (string, error) {
-	return "", errors.New("native folder picker is only available on Windows; enter the folder path manually")
+func pickFolders(context.Context, string) ([]string, error) {
+	return nil, errors.New("native folder picker is only available on Windows; enter the folder path manually")
 }
 
 func RunFolderPicker(string) error {

@@ -12,7 +12,7 @@ Design summary from discussion. The configuration-only UI is implemented; enforc
 - [x] Main menu: Network, Globally Allowed Folders, Globally Denied Folders, Session Allowed Folders, Programming language libraries, Close; saved counts on each folder list.
 - [x] Independent allow/deny list editors with bulk selection. Allowlist Edit offers Remove / Change to read / Change to write; denylist has Remove. Both support Add, Select all, Clear selection, Cancel. Confirmed edits apply immediately; Cancel only exits.
 - [x] Enter and Space toggle checkboxes and advance; preserve focus, skip separators, and provide a wrapped/scrollable full-path view with Right.
-- [x] Provide a native Windows folder picker and a manual-path alternative; confirmation is separate from selecting a path.
+- [x] Native Windows multi-folder picker (Ctrl/Shift) and a manual-path alternative. One Read/Write choice commits the validated batch without extra confirmation; denylist selections commit immediately. Preserve existing entries and reject invalid/oversized batches without partial writes.
 - [x] Detect libraries on every opening of their submenu, with a cancellable animated spinner. Restore saved checks; newly found folders start excluded. Save commits independent Read-only membership; Cancel discards unsaved changes. No manual Add/Remove; exclude PiG runtime paths and silently skip failed probes. Keep missing saved paths visible until unchecked.
 - [x] Persist a conversation-level Network Enabled / Disabled preference, default Enabled. Preserve explicit saved choices. The preference is not enforced yet.
 - [ ] Show useful blocked-access explanations and allow the user to approve a specific folder. Do not automatically replay commands or writes after granting access.

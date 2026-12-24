@@ -330,6 +330,9 @@ func changePolicy(ctx context.Context, path string, session bool, change func(*p
 	if err != nil {
 		return current, err
 	}
+	if len(data)+1 > 1024*1024 {
+		return current, errors.New("sandbox settings exceed the 1 MiB limit; select fewer folders")
+	}
 	temporary, err := os.CreateTemp(filepath.Dir(path), ".sandbox-*.tmp")
 	if err != nil {
 		return current, err
@@ -481,56 +484,84 @@ func addFolder(ctx context.Context, ui extension.UIContext, mode extension.Exten
 	if !slices.Contains(sources, source) {
 		return errors.New("invalid folder-selection method")
 	}
-	var path string
+	var paths []string
 	if source == "Browse folders…" {
-		path, err = pickFolder(ctx, active.policy.WorkingDirectory)
+		paths, err = pickFolders(ctx, active.policy.WorkingDirectory)
 	} else {
+		var path string
 		path, err = ui.Input(ctx, "Folder path", "Paste a folder path", extension.ExtensionUIDialogOptions{})
+		paths = []string{path}
 	}
 	if err != nil {
 		return err
 	}
-	path = strings.TrimSpace(path)
-	if path == "" {
+	normalized := make([]string, 0, len(paths))
+	seen := map[string]bool{}
+	for _, path := range paths {
+		if source != "Browse folders…" {
+			path = strings.TrimSpace(path)
+			if len(path) > 1 && ((path[0] == '"' && path[len(path)-1] == '"') || (path[0] == '\'' && path[len(path)-1] == '\'')) {
+				path = path[1 : len(path)-1]
+			}
+		}
+		if path == "" {
+			continue
+		}
+		if strings.IndexFunc(path, unicode.IsControl) >= 0 {
+			return errors.New("folder paths cannot contain control characters")
+		}
+		if path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, `~\`) {
+			home, homeErr := os.UserHomeDir()
+			if homeErr != nil {
+				return homeErr
+			}
+			path = filepath.Join(home, strings.TrimLeft(path[1:], `/\`))
+		}
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(active.policy.WorkingDirectory, path)
+		}
+		path, err = filepath.Abs(path)
+		if err != nil {
+			return err
+		}
+		path, err = filepath.EvalSymlinks(path)
+		if err != nil {
+			return fmt.Errorf("cannot open folder: %w", err)
+		}
+		if strings.IndexFunc(path, unicode.IsControl) >= 0 {
+			return errors.New("folder paths cannot contain control characters")
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return errors.New("choose a folder, not a file")
+		}
+		key := filepath.Clean(path)
+		if runtime.GOOS == "windows" {
+			key = strings.ToLower(key)
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		normalized = append(normalized, path)
+	}
+	paths = normalized
+	if len(paths) == 0 {
 		return nil
 	}
-	if len(path) > 1 && ((path[0] == '"' && path[len(path)-1] == '"') || (path[0] == '\'' && path[len(path)-1] == '\'')) {
-		path = path[1 : len(path)-1]
-	}
-	if strings.IndexFunc(path, unicode.IsControl) >= 0 {
-		return errors.New("folder paths cannot contain control characters")
-	}
-	if path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, `~\`) {
-		home, homeErr := os.UserHomeDir()
-		if homeErr != nil {
-			return homeErr
-		}
-		path = filepath.Join(home, strings.TrimLeft(path[1:], `/\`))
-	}
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(active.policy.WorkingDirectory, path)
-	}
-	path, err = filepath.Abs(path)
-	if err != nil {
-		return err
-	}
-	path, err = filepath.EvalSymlinks(path)
-	if err != nil {
-		return fmt.Errorf("cannot open folder: %w", err)
-	}
-	if strings.IndexFunc(path, unicode.IsControl) >= 0 {
-		return errors.New("folder paths cannot contain control characters")
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
-		return errors.New("choose a folder, not a file")
+	if listKind != "allowed" && listKind != "denied" && listKind != "session" {
+		return errors.New("invalid folder list")
 	}
 	access := "Denied"
 	if listKind != "denied" {
-		access, err = ui.Select(ctx, path+"\nChoose access. Write includes reading, creating, changing and deleting files.", []string{"Read", "Write"}, extension.ExtensionUIDialogOptions{})
+		selection := paths[0]
+		if len(paths) > 1 {
+			selection = fmt.Sprintf("%d selected folders", len(paths))
+		}
+		access, err = ui.Select(ctx, selection+"\nChoose access. Write includes reading, creating, changing and deleting files.", []string{"Read", "Write"}, extension.ExtensionUIDialogOptions{})
 		if err != nil || access == "" {
 			return err
 		}
@@ -538,32 +569,43 @@ func addFolder(ctx context.Context, ui extension.UIContext, mode extension.Exten
 			return errors.New("choose Read or Write access")
 		}
 	}
-	title := map[string]string{"allowed": "Globally Allowed Folders", "denied": "Globally Denied Folders", "session": "Session Allowed Folders"}[listKind]
-	if title == "" {
-		return errors.New("invalid folder list")
-	}
-	confirmed, err := ui.Confirm(ctx, "Add folder?", path+"\nAccess: "+access+"\nList: "+title, extension.ExtensionUIDialogOptions{})
-	if err != nil || !confirmed {
-		return err
-	}
-	grant := folderGrant{Path: path, Access: strings.ToLower(access)}
+	// One access choice commits the whole validated batch. Existing entries
+	// keep their permissions; use Edit when intentionally changing those.
 	update := func(current *policy) error {
-		paths := current.DeniedFolders
+		existingPaths := current.DeniedFolders
 		if listKind != "denied" {
-			paths = make([]string, 0, len(current.AllowedFolders))
+			existingPaths = make([]string, 0, len(current.AllowedFolders))
 			for _, existing := range current.AllowedFolders {
-				paths = append(paths, existing.Path)
+				existingPaths = append(existingPaths, existing.Path)
 			}
 		}
-		for _, existing := range paths {
-			if filepath.Clean(existing) == filepath.Clean(path) || (runtime.GOOS == "windows" && strings.EqualFold(filepath.Clean(existing), filepath.Clean(path))) {
-				return errors.New("folder is already in this list")
+		present := map[string]bool{}
+		for _, path := range existingPaths {
+			key := filepath.Clean(path)
+			if runtime.GOOS == "windows" {
+				key = strings.ToLower(key)
 			}
+			present[key] = true
 		}
-		if listKind == "denied" {
-			current.DeniedFolders = append(current.DeniedFolders, path)
-		} else {
-			current.AllowedFolders = append(current.AllowedFolders, grant)
+		added := 0
+		for _, path := range paths {
+			key := filepath.Clean(path)
+			if runtime.GOOS == "windows" {
+				key = strings.ToLower(key)
+			}
+			if present[key] {
+				continue
+			}
+			if listKind == "denied" {
+				current.DeniedFolders = append(current.DeniedFolders, path)
+			} else {
+				current.AllowedFolders = append(current.AllowedFolders, folderGrant{Path: path, Access: strings.ToLower(access)})
+			}
+			present[key] = true
+			added++
+		}
+		if added == 0 {
+			return errors.New("all selected folders are already in this list")
 		}
 		return nil
 	}
