@@ -2,7 +2,7 @@
 
 Design summary from discussion. The configuration-only UI is implemented; enforcement is not. Checked items below describe configuration behaviour only, not OS security guarantees. Do not add unrelated UI or directory structures.
 
-TODO: "Global File Permissions", "Project File Permissions", "Session File Permissions"
+TODO: "Global File Permissions", "Project File Permissions", "Session File Permissions". Values: READ/WRITE/DENY
     File Permission: READ C:/Users/bokwoonchua/Documents/path/to/some/file
     Oh: Network on/off/inherit should be global/project/session level also. With same order of precedence, and it _can_ be unset.
 TODO: Programming Language Libraries: WRITE by _default_. So shell sessions in the sandbox _can_ install files into it. Hell, do we even need to expose this to the user? Make it implicit just like with the current working directory as well as pig sessions/prompts/skills/localappdata folders + /tmp/pig as well.
